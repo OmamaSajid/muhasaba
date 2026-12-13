@@ -54,8 +54,9 @@ dialog textarea{height:200px}
 <script type="module">
 const $ = s => document.querySelector(s)
 const KEY = 'muhasaba'
-let S = { key: '', prompt: '', model: 'llama-3.3-70b-versatile', msgs: [], zikr: { date: '', n: 0 }, last: '' }
+let S = { key: '', prompt: '', model: 'openai/gpt-oss-120b', msgs: [], zikr: { date: '', n: 0 }, last: '' }
 try { S = { ...S, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch {}
+if (S.model === 'llama-3.3-70b-versatile') S.model = 'openai/gpt-oss-120b'
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...S, msgs: S.msgs.slice(-200) })) } catch {} }
 const today = () => new Date().toLocaleDateString('en-CA')
 const zikr = () => { if (S.zikr.date !== today()) S.zikr = { date: today(), n: 0 }; return S.zikr.n }
@@ -68,14 +69,18 @@ async function groq(trigger) {
   const sys = `${S.prompt}\n\n[Runtime info] Now: ${new Date().toLocaleString('en-GB')}. Zikr today: ${zikr()}/1000 (counted by the app; never assume more than this). Keep replies under 100 words.`
   const hist = S.msgs.slice(-20).map(({ role, content }) => ({ role, content }))
   if (trigger) hist.push({ role: 'user', content: `[Automatic ${trigger} Send it now, starting with Assalamualaikum.]` })
+  const body = { model: S.model, temperature: 0.7, max_tokens: 1500, messages: [{ role: 'system', content: sys }, ...hist] }
+  if (S.model.startsWith('openai/gpt-oss')) body.reasoning_effort = 'low'
   const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + S.key },
-    body: JSON.stringify({ model: S.model, temperature: 0.7, max_tokens: 300, messages: [{ role: 'system', content: sys }, ...hist] }),
+    body: JSON.stringify(body),
   })
   const j = await r.json()
   if (!r.ok) throw new Error(j.error?.message || 'Groq error ' + r.status)
-  return j.choices[0].message.content.trim()
+  const out = j.choices[0].message.content?.trim()
+  if (!out) throw new Error('Empty reply. Tap Send again.')
+  return out
 }
 async function run(trigger) {
   if (!S.key || !S.prompt) return openSettings()
@@ -98,7 +103,7 @@ $('#t').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefa
 $('#p100').onclick = () => { zikr(); S.zikr.n += 100; save(); setZ() }
 $('#zin').onchange = e => { const v = parseInt(e.target.value); if (v >= 0) { zikr(); S.zikr.n = v; save(); setZ() } e.target.value = '' }
 $('#gear').onclick = openSettings
-$('#sv').onclick = () => { S.key = $('#k').value.trim(); S.model = $('#m').value.trim() || 'llama-3.3-70b-versatile'; S.prompt = $('#p').value.trim(); save(); $('#dlg').close() }
+$('#sv').onclick = () => { S.key = $('#k').value.trim(); S.model = $('#m').value.trim() || 'openai/gpt-oss-120b'; S.prompt = $('#p').value.trim(); save(); $('#dlg').close() }
 $('#cl').onclick = () => { if (confirm('Delete all messages?')) { S.msgs = []; save(); $('#log').textContent = '' } }
 const h = new Date().getHours()
 const slotNow = h < 11 ? 1 : h < 16 ? 2 : h < 21 ? 3 : 4
