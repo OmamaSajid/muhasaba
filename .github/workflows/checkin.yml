@@ -1,0 +1,26 @@
+name: checkin
+on:
+  schedule:
+    - cron: '0 2 * * *'
+    - cron: '30 8 * * *'
+    - cron: '30 13 * * *'
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          case "$SCHED" in
+            "0 2 * * *")   N=1; T="Morning check-in";;
+            "30 8 * * *")  N=2; T="Midday check-in";;
+            "30 13 * * *") N=3; T="Evening check-in";;
+            "0 17 * * *")  N=4; T="Night review";;
+            *)             N=3; T="Test check-in";;
+          esac
+          URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/?c=$N"
+          curl -fsS -H "Title: $T" -H "Click: $URL" -H "Priority: high" \
+            -d "Tap to open your accountability check-in." "https://ntfy.sh/$TOPIC"
