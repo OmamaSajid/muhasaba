@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Muhasaba</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12332c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#f1f4f2;--ink:#12231f;--head:#12332c;--acc:#1f6f5c;--card:#fff;--line:#d4ddd9}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1714;--ink:#e6efeb;--head:#0a221d;--acc:#3a9a82;--card:#16231f;--line:#27382f}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--head);color:#e6efeb;padding:calc(10px + env(safe-area-inset-top)) 14px 12px}
+.row{display:flex;align-items:center;gap:8px}
+h1{font:600 18px Georgia,serif;margin:0;flex:1}
+button{font:inherit;border:0;border-radius:8px;padding:7px 12px;background:var(--acc);color:#fff;cursor:pointer}
+button.ghost{background:transparent;border:1px solid #4d6d64;color:#e6efeb;padding:5px 10px;font-size:14px}
+.z{margin-top:10px;display:flex;align-items:center;gap:10px;font-size:14px}
+progress{flex:1;height:8px;accent-color:#7fd1b9}
+.z input{width:64px;padding:5px;border-radius:6px;border:1px solid #4d6d64;background:transparent;color:inherit}
+#log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+#log div{max-width:88%;padding:10px 13px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.assistant{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);font-family:Georgia,serif}
+.user{align-self:flex-end;background:var(--acc);color:#fff}
+.err{align-self:center;color:#b3261e;font-size:14px}
+form#f{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--card)}
+textarea,input.s{width:100%;font:inherit;padding:9px 11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+#t{flex:1;resize:none;max-height:120px}
+dialog{width:min(92vw,520px);border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:16px}
+dialog label{display:block;margin:10px 0 4px;font-size:14px}
+dialog textarea{height:200px}
+:focus-visible{outline:2px solid #7fd1b9;outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <div class="row"><h1>Muhasaba</h1><button class="ghost" id="ci">Check-in</button><button class="ghost" id="gear">Settings</button></div>
+  <div class="z"><span id="zt">0 / 1000</span><progress id="bar" max="1000" value="0"></progress>
+    <button class="ghost" id="p100">+100</button><input id="zin" type="number" min="0" placeholder="set"></div>
+</header>
+<main id="log" aria-live="polite"></main>
+<form id="f"><textarea id="t" rows="1" placeholder="Write here..." autocomplete="off"></textarea><button>Send</button></form>
+<dialog id="dlg">
+  <h2 style="margin:0 0 4px;font:600 18px Georgia,serif">Settings</h2>
+  <p style="margin:0;font-size:14px">Saved only on this phone.</p>
+  <label for="k">Groq API key</label><input class="s" id="k" type="password" autocomplete="off">
+  <label for="m">Model</label><input class="s" id="m">
+  <label for="p">Instructions (paste your full prompt)</label><textarea id="p"></textarea>
+  <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="ghost" style="color:inherit" id="cl">Clear chat</button><button id="sv">Save</button></div>
+</dialog>
+<script type="module">
+const $ = s => document.querySelector(s)
+const KEY = 'muhasaba'
+let S = { key: '', prompt: '', model: 'llama-3.3-70b-versatile', msgs: [], zikr: { date: '', n: 0 }, last: '' }
+try { S = { ...S, ...JSON.parse(localStorage.getItem(KEY) || '{}') } } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...S, msgs: S.msgs.slice(-200) })) } catch {} }
+const today = () => new Date().toLocaleDateString('en-CA')
+const zikr = () => { if (S.zikr.date !== today()) S.zikr = { date: today(), n: 0 }; return S.zikr.n }
+const setZ = () => { const n = zikr(); $('#zt').textContent = n + ' / 1000'; $('#bar').value = Math.min(n, 1000) }
+const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; $('#log').append(d); d.scrollIntoView(); return d }
+const say = (role, content) => { S.msgs.push({ role, content }); save(); add(role, content) }
+const SLOTS = { 1: 'Check-in 1: Morning accountability.', 2: 'Check-in 2: Midday accountability.', 3: 'Check-in 3: Evening accountability.', 4: 'Check-in 4: Nightly self-accountability.' }
+
+async function groq(trigger) {
+  const sys = `${S.prompt}\n\n[Runtime info] Now: ${new Date().toLocaleString('en-GB')}. Zikr today: ${zikr()}/1000 (counted by the app; never assume more than this). Keep replies under 100 words.`
+  const hist = S.msgs.slice(-20).map(({ role, content }) => ({ role, content }))
+  if (trigger) hist.push({ role: 'user', content: `[Automatic ${trigger} Send it now, starting with Assalamualaikum.]` })
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + S.key },
+    body: JSON.stringify({ model: S.model, temperature: 0.7, max_tokens: 300, messages: [{ role: 'system', content: sys }, ...hist] }),
+  })
+  const j = await r.json()
+  if (!r.ok) throw new Error(j.error?.message || 'Groq error ' + r.status)
+  return j.choices[0].message.content.trim()
+}
+async function run(trigger) {
+  if (!S.key || !S.prompt) return openSettings()
+  const w = add('assistant', '…')
+  try { const text = await groq(trigger); w.remove(); say('assistant', text) }
+  catch (e) { w.remove(); add('err', e.message === 'Failed to fetch' ? 'Could not reach Groq. Check your internet and key.' : e.message) }
+}
+function openSettings() { $('#k').value = S.key; $('#m').value = S.model; $('#p').value = S.prompt; $('#dlg').showModal() }
+
+S.msgs.forEach(m => add(m.role, m.content)); setZ()
+try { navigator.serviceWorker?.register('./sw.js') } catch {}
+
+$('#f').onsubmit = async e => {
+  e.preventDefault()
+  const text = $('#t').value.trim(); if (!text) return
+  if (!S.key || !S.prompt) return openSettings()
+  $('#t').value = ''; say('user', text); await run()
+}
+$('#t').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#f').requestSubmit() } }
+$('#p100').onclick = () => { zikr(); S.zikr.n += 100; save(); setZ() }
+$('#zin').onchange = e => { const v = parseInt(e.target.value); if (v >= 0) { zikr(); S.zikr.n = v; save(); setZ() } e.target.value = '' }
+$('#gear').onclick = openSettings
+$('#sv').onclick = () => { S.key = $('#k').value.trim(); S.model = $('#m').value.trim() || 'llama-3.3-70b-versatile'; S.prompt = $('#p').value.trim(); save(); $('#dlg').close() }
+$('#cl').onclick = () => { if (confirm('Delete all messages?')) { S.msgs = []; save(); $('#log').textContent = '' } }
+const h = new Date().getHours()
+const slotNow = h < 11 ? 1 : h < 16 ? 2 : h < 21 ? 3 : 4
+$('#ci').onclick = () => run(SLOTS[slotNow])
+
+const c = +new URLSearchParams(location.search).get('c')
+history.replaceState(null, '', location.pathname)
+if (SLOTS[c] && S.last !== today() + c) { S.last = today() + c; save(); await run(SLOTS[c]) }
+if (!S.key || !S.prompt) openSettings()
+</script>
+</body>
+</html>
